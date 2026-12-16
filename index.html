@@ -222,6 +222,11 @@ ul.tasks li>span.meta{flex:none;margin:0}
   .tk .tp{display:none}
 }
 .dd .ev,.dd .tk,.dd .tr{display:block;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;font-size:14px!important;padding:5px 8px!important;margin-bottom:6px;border-radius:6px}
+
+/* sync card */
+#syncf{display:grid;gap:10px;margin:8px 0}
+#syncf label{display:block;font-size:13px}
+#syncf input{display:block;box-sizing:border-box;width:100%;margin-top:4px;padding:9px;border:1px solid var(--line);border-radius:6px;font:inherit;font-size:16px}
 </style>
 </head>
 <body>
@@ -232,6 +237,127 @@ ul.tasks li>span.meta{flex:none;margin:0}
 <main id="page"></main>
 
 <script>
+/* ===== SYNC SETTINGS =====
+   To sync between devices, replace the word null below with the Firebase settings
+   from your Firebase project (see the setup steps). It looks like:
+   window.FIREBASE_CONFIG = { apiKey: "...", authDomain: "...", projectId: "...", appId: "..." };
+   Leave it as null and the dashboard works exactly as before, only on this device. */
+window.FIREBASE_CONFIG = null;
+</script>
+<script>
+/* ---------- Cloud sync (Firebase) ---------- */
+var Sync=(function(){
+  var _set=Storage.prototype.setItem,_rem=Storage.prototype.removeItem,_clr=Storage.prototype.clear;
+  var S={api:null,why:"",uid:null,email:"",stat:"",unsub:null,cloud:{},ready:false,busy:false,tm:null,rend:false};
+  function ok(k){return k.indexOf("__")!==0&&k!=="lastBackup"}
+  function meta(){try{var m=JSON.parse(localStorage.getItem("__sync"));if(m&&typeof m==="object")return{t:m.t||{},v:m.v||{},d:m.d||{},j:m.j||""}}catch(e){}return{t:{},v:{},d:{},j:""}}
+  function wmeta(m){try{_set.call(localStorage,"__sync",JSON.stringify(m))}catch(e){}}
+  function localKeys(){var a=[];try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(ok(k))a.push(k)}}catch(e){}return a}
+  function jsonList(s){try{var x=JSON.parse(s);return Array.isArray(x)?x:null}catch(e){return null}}
+  function itemKey(x){return x&&typeof x==="object"&&x.id!==undefined?"i"+x.id:"j"+JSON.stringify(x)}
+  function mergeList(cs,ls,preferLocal){var a=jsonList(cs),b=jsonList(ls);if(!a||!b)return preferLocal?ls:cs;
+    var out=[],idx={};
+    a.forEach(function(x){idx[itemKey(x)]=out.length;out.push(x)});
+    b.forEach(function(x){var q=itemKey(x);if(idx[q]===undefined){idx[q]=out.length;out.push(x)}else if(preferLocal)out[idx[q]]=x});
+    return JSON.stringify(out)}
+  function hhmm(){return new Date().toLocaleTimeString([],{hour:"2-digit",minute:"2-digit"})}
+  S.say=function(t){S.stat=t;var e=document.getElementById("syncstat");if(e)e.textContent=t};
+  S.touch=function(k,del){var m=meta();m.t[k]=Date.now();m.d[k]=del?2:1;wmeta(m);
+    if(S.uid){clearTimeout(S.tm);S.tm=setTimeout(S.flush,1200)}};
+  Storage.prototype.setItem=function(k,v){_set.call(this,k,v);if(this===localStorage&&ok(String(k)))S.touch(String(k))};
+  Storage.prototype.removeItem=function(k){_rem.call(this,k);if(this===localStorage&&ok(String(k)))S.touch(String(k),true)};
+  Storage.prototype.clear=function(){
+    if(this!==localStorage){_clr.call(this);return}
+    var ks=localKeys(),raw=null;try{raw=localStorage.getItem("__sync")}catch(e){}
+    _clr.call(this);if(raw!==null)_set.call(localStorage,"__sync",raw);
+    ks.forEach(function(k){S.touch(k,true)})};
+  S.refresh=function(){
+    if(S.rend)return;
+    var a=document.activeElement;
+    if(a&&/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)){S.rend=true;
+      a.addEventListener("blur",function f(){a.removeEventListener("blur",f);setTimeout(function(){S.rend=false;try{render()}catch(e){}},400)});return}
+    try{render()}catch(e){}};
+  S.onSnap=function(s){
+    if(s.pending)return;
+    if(s.fromCache){if(!S.ready)S.say("Offline - will sync when connected");return}
+    S.cloud=s.keys;
+    var m=meta(),join=m.j!==S.uid,changed=false,all={};
+    Object.keys(s.keys).forEach(function(k){all[k]=1});localKeys().forEach(function(k){all[k]=1});
+    Object.keys(all).forEach(function(k){
+      if(m.d[k])return;
+      var c=s.keys[k],loc=localStorage.getItem(k);
+      if(c&&c.bad)return;
+      if(c){
+        if(loc===null||!join){
+          if(loc===null||m.v[k]!==c.v){_set.call(localStorage,k,c.value);m.v[k]=c.v;m.t[k]=c.t;changed=true}
+        }else if(loc===c.value){m.v[k]=c.v;m.t[k]=c.t}
+        else{
+          var mv=(jsonList(c.value)&&jsonList(loc))?mergeList(c.value,loc,false):((m.t[k]||0)>c.t?loc:c.value);
+          _set.call(localStorage,k,mv);m.v[k]=c.v;changed=true;
+          if(mv!==c.value){m.d[k]=1;m.t[k]=Date.now()}else m.t[k]=c.t}
+      }else if(loc!==null){
+        if(m.v[k]&&!join){_rem.call(localStorage,k);delete m.v[k];delete m.t[k];changed=true}
+        else{m.d[k]=1;m.t[k]=Date.now()}}
+    });
+    m.j=S.uid;wmeta(m);S.ready=true;
+    if(changed)S.refresh();
+    S.flush();
+    if(!Object.keys(meta().d).length)S.say("Synced "+hhmm())};
+  S.flush=function(){
+    if(!S.uid||!S.api||!S.ready||S.busy)return;
+    var ks=Object.keys(meta().d);if(!ks.length)return;
+    S.busy=true;S.say("Syncing...");var changed=false;
+    (function next(i){
+      if(i>=ks.length){S.busy=false;if(changed)S.refresh();
+        if(Object.keys(meta().d).length){clearTimeout(S.tm);S.tm=setTimeout(S.flush,400)}else S.say("Synced "+hhmm());return}
+      var k=ks[i],m=meta(),tag=m.d[k],tt=m.t[k];
+      if(!tag){next(i+1);return}
+      var val=tag===2?null:localStorage.getItem(k),c=S.cloud[k];
+      if(c&&c.bad){next(i+1);return}
+      if(val!==null&&c&&c.v!==m.v[k]){var mg=mergeList(c.value,val,true);if(mg!==val){_set.call(localStorage,k,mg);val=mg;changed=true}}
+      S.api.push(S.uid,k,val,c?c.n:0).then(function(r){
+        var m3=meta();
+        if(m3.t[k]===tt){delete m3.d[k];if(r)m3.t[k]=r.t}
+        if(r){m3.v[k]=r.v;S.cloud[k]={n:r.n,v:r.v,t:r.t,value:val}}else{delete m3.v[k];delete S.cloud[k]}
+        wmeta(m3);next(i+1)
+      }).catch(function(e){S.busy=false;S.say(e&&e.code==="permission-denied"?S.err(e):"Offline - will retry");clearTimeout(S.tm);S.tm=setTimeout(S.flush,20000)})
+    })(0)};
+  S.onUser=function(u){
+    if(S.unsub){try{S.unsub()}catch(e){}S.unsub=null}
+    S.cloud={};S.ready=false;
+    if(u){S.uid=u.uid;S.email=u.email||"";S.say("Connecting...");
+      S.unsub=S.api.listen(u.uid,S.onSnap,function(e){S.say(e&&e.code==="permission-denied"?S.err(e):"Sync problem ("+((e&&e.code)||"error")+")")})}
+    else{S.uid=null;S.email="";S.say("")}
+    S.card()};
+  S.err=function(e){var c=(e&&e.code)||"";
+    var t={"auth/invalid-credential":"Wrong email or password.","auth/wrong-password":"Wrong email or password.","auth/user-not-found":"No account with that email. Tap Create account.","auth/email-already-in-use":"That email already has an account. Tap Sign in.","auth/weak-password":"The password needs at least 6 characters.","auth/invalid-email":"That email address looks wrong.","auth/missing-password":"Enter your password.","auth/network-request-failed":"No internet connection.","auth/too-many-requests":"Too many tries. Wait a minute and try again.","auth/operation-not-allowed":"Email sign-in is not switched on in Firebase (setup step 4).","auth/unauthorized-domain":"This web address is not allowed in Firebase yet (add it under Authentication, Settings, Authorized domains).","permission-denied":"The cloud refused access. Check the Firestore rules (setup step 3)."};
+    return t[c]||("Something went wrong ("+(c||"unknown")+").")};
+  S.html=function(){
+    if(S.why==="nocfg")return '<p class="meta">Sync is not set up yet. Follow the setup steps, then paste your Firebase settings at the top of this file.</p>';
+    if(S.why==="file")return '<p class="meta">Sync only works from the web link of your hosted dashboard, not from a file on your device.</p>';
+    if(S.why==="load")return '<p class="meta">Could not load the sync service. Check your internet connection and reload.</p>';
+    if(!S.api)return '<p class="meta">Loading sync...</p>';
+    if(S.uid)return '<p class="meta">Signed in as <b>'+esc(S.email)+'</b></p><p class="meta" id="syncstat">'+esc(S.stat)+'</p><div class="bk"><button id="syncnow">Sync now</button><button class="alt" id="syncout">Sign out</button></div><p class="meta">Your data is stored in your private cloud account and also kept on this device, so the dashboard still works offline.</p>';
+    return '<p class="meta">Sign in to keep all your devices in sync. Use the same account on every device.</p><form id="syncf"><label>Email<input type="email" id="syncem" autocomplete="email" required></label><label>Password<input type="password" id="syncpw" autocomplete="current-password" minlength="6" required></label><div class="bk"><button type="submit">Sign in</button><button type="button" class="alt" id="syncup">Create account</button><button type="button" class="alt" id="syncfg">Forgot password</button></div></form><p class="meta" id="syncmsg"></p>'};
+  S.card=function(){var c=document.getElementById("synccard");if(c){c.innerHTML='<h2>Sync between devices</h2>'+S.html();bindSync()}};
+  S.attach=function(api,why){S.api=api;S.why=why||"";if(api)api.onUser(S.onUser);else S.card()};
+  window.addEventListener("online",function(){S.flush()});
+  document.addEventListener("visibilitychange",function(){if(document.visibilityState==="hidden"){clearTimeout(S.tm);S.flush()}});
+  window.addEventListener("storage",function(e){if(e.key&&e.key.indexOf("__")!==0)S.refresh()});
+  return S})();
+function syncCard(){return '<section class="card" id="synccard"><h2>Sync between devices</h2>'+Sync.html()+'</section>'}
+function bindSync(){
+  var f=document.getElementById("syncf"),msg=document.getElementById("syncmsg");
+  var say=function(t,bad){if(msg){msg.textContent=t;msg.style.color=bad?"#B3261E":""}};
+  if(f){var em=document.getElementById("syncem"),pw=document.getElementById("syncpw");
+    var go=function(up){var e=em.value.trim(),p=pw.value;if(!e||!p){say("Enter your email and password.",1);return}
+      say("Please wait...");(up?Sync.api.signUp(e,p):Sync.api.signIn(e,p)).then(function(){say("")}).catch(function(x){say(Sync.err(x),1)})};
+    f.onsubmit=function(ev){ev.preventDefault();go(false)};
+    document.getElementById("syncup").onclick=function(){go(true)};
+    document.getElementById("syncfg").onclick=function(){var e=em.value.trim();if(!e){say("Type your email first.",1);return}
+      Sync.api.reset(e).then(function(){say("Password reset email sent.")}).catch(function(x){say(Sync.err(x),1)})}}
+  var so=document.getElementById("syncout");if(so)so.onclick=function(){Sync.api.signOut()};
+  var sn=document.getElementById("syncnow");if(sn)sn.onclick=function(){Sync.flush()}}
 var PAGES=["Today","Tasks","Calendar","Time","Training","Money","Wishlist","Portfolio","Settings"];
 var LATER={Calendar:"Your appointments and weekly schedule will live here.",
 Time:"Quick add for Anki, studying, martial arts, work, eating, sleep and other, with graphs.",
@@ -377,7 +503,7 @@ function apptCard(){
 var DL=null;
 try{if(window.claude&&claude.use)claude.use("downloads").then(function(d){DL=d;if(decodeURIComponent(location.hash.slice(1))==="Settings")render()}).catch(function(){})}catch(e){}
 if(!window.claude){DL={save:function(o){return new Promise(function(res,rej){try{var b=new Blob([o.data],{type:"application/json"}),a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=o.filename;document.body.appendChild(a);a.click();setTimeout(function(){URL.revokeObjectURL(a.href);a.remove()},1000);res({status:"saved"})}catch(e){rej(e)}})}}}
-function exportData(){var o={};try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);o[k]=localStorage.getItem(k)}}catch(e){}
+function exportData(){var o={};try{for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i);if(k.indexOf("__")===0)continue;o[k]=localStorage.getItem(k)}}catch(e){}
   return JSON.stringify({app:"my-dashboard",saved:new Date().toISOString(),data:o},null,1)}
 function markBackup(){try{localStorage.setItem("lastBackup",new Date().toISOString())}catch(e){}}
 function lastBackup(){try{var v=localStorage.getItem("lastBackup");return v?new Date(v):null}catch(e){return null}}
@@ -388,7 +514,7 @@ function backupLine(){var b=lastBackup();
 function settingsPage(){
   var b=lastBackup();
   var h='<h1>Settings</h1><p class="sub">Backups protect your data if Safari is cleared or you change phone.</p>'+
-  goalsCard()+customCard()+'<section class="card"><h2>Back up</h2><p class="meta">Last backup: '+(b?b.toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"}):"never")+'. Aim for once a month.</p>'+
+  syncCard()+goalsCard()+customCard()+'<section class="card"><h2>Back up</h2><p class="meta">Last backup: '+(b?b.toLocaleDateString("en-GB",{day:"numeric",month:"long",year:"numeric"}):"never")+'. Aim for once a month.</p>'+
   '<div class="bk">'+(DL?'<button id="bsave">Save backup file</button>':'')+'<button class="alt" id="bshow">Show backup as text</button></div>'+
   '<div id="btext"></div><p class="meta">The file or text contains everything you entered. Keep it somewhere you trust, like your Files app or a note.</p></section>'+
   '<h3>Restore</h3><section class="card"><h2>Restore from a backup</h2><p class="meta">This replaces everything currently in the dashboard.</p>'+
@@ -401,7 +527,7 @@ function restore(txt){
   var m=document.getElementById("rmsg");
   if(!o||o.app!=="my-dashboard"||typeof o.data!=="object"){m.textContent="That does not look like a backup from this dashboard.";return}
   
-  try{localStorage.clear();Object.keys(o.data).forEach(function(k){localStorage.setItem(k,o.data[k])})}catch(e){m.textContent="Could not restore.";return}
+  try{localStorage.clear();Object.keys(o.data).forEach(function(k){if(k.indexOf("__")!==0)localStorage.setItem(k,o.data[k])})}catch(e){m.textContent="Could not restore.";return}
   location.hash="#Today";render()}
 function bindSettings(){
   var s=document.getElementById("bsave");if(!document.getElementById("bshow"))return;
@@ -498,7 +624,7 @@ function applyRules(){
   var rs=load("mrules");if(!rs.length)return;
   var es=mload(),t=todayStr(),changed=false;
   rs.forEach(function(r){var guard=0;
-    while(occDate(r,r.k)<=t&&guard++<600){es.push({id:Date.now()+Math.floor(Math.random()*1e6),date:occDate(r,r.k),type:r.type,amt:r.amt,cat:r.cat,note:r.note,rid:r.id});r.k++;changed=true}});
+    while(occDate(r,r.k)<=t&&guard++<600){es.push({id:r.id*1000+r.k,date:occDate(r,r.k),type:r.type,amt:r.amt,cat:r.cat,note:r.note,rid:r.id});r.k++;changed=true}});
   if(changed){save("money",es);save("mrules",rs)}}
 function ruleLabel(r){return (r.rep==="week"?"every week":"every month")+" from "+niceDate(r.start)}
 function moneyPage(){
@@ -619,7 +745,7 @@ function timeOverCard(){
 function applyTimeRules(){
   var rs=load("trules");if(!rs.length)return;
   var es=tload(),t=todayStr(),ch=false;
-  rs.forEach(function(r){var g=0;while(occDate(r,r.k)<=t&&g++<600){es.push({id:Date.now()+Math.floor(Math.random()*1e6),date:occDate(r,r.k),cat:r.cat,h:r.h,note:r.note||"",rid:r.id});r.k++;ch=true}});
+  rs.forEach(function(r){var g=0;while(occDate(r,r.k)<=t&&g++<600){es.push({id:r.id*1000+r.k,date:occDate(r,r.k),cat:r.cat,h:r.h,note:r.note||"",rid:r.id});r.k++;ch=true}});
   if(ch){save("time",es);save("trules",rs)}}
 function timeRulesCard(){
   var rl=load("trules");
@@ -796,7 +922,7 @@ function render(){refreshCats();
   if(PAGES.indexOf(p)<0)p="Today";
   document.getElementById("nav").innerHTML=PAGES.map(function(n){
     return '<a href="#'+n+'"'+(n===p?' class="on" aria-current="page"':'')+'>'+n+'</a>'}).join("");
-  document.getElementById("page").innerHTML=p==="Today"?today():p==="Tasks"?tasksPage():p==="Calendar"?calPage():p==="Training"?trainPage():p==="Wishlist"?wishPage():p==="Settings"?settingsPage():p==="Time"?timePage():p==="Money"?moneyPage():p==="Portfolio"?portfolioPage():later(p);bindTasks();bindCal();bindTrain();bindWish();bindSettings();bindTime();bindTimeGraph();bindGoals();bindMoney();bindPf();
+  document.getElementById("page").innerHTML=p==="Today"?today():p==="Tasks"?tasksPage():p==="Calendar"?calPage():p==="Training"?trainPage():p==="Wishlist"?wishPage():p==="Settings"?settingsPage():p==="Time"?timePage():p==="Money"?moneyPage():p==="Portfolio"?portfolioPage():later(p);bindTasks();bindCal();bindTrain();bindWish();bindSettings();bindSync();bindTime();bindTimeGraph();bindGoals();bindMoney();bindPf();
   document.title=p+" - My Dashboard";
   if(p==="Today"){
     var t=document.getElementById("note");t.value=getNote();
@@ -805,6 +931,50 @@ function render(){refreshCats();
   }
 }
 window.addEventListener("hashchange",render);applyRules();applyTimeRules();render();
+</script>
+<script type="module">
+(async function(){
+  if(!window.Sync)return;
+  var cfg=window.FIREBASE_CONFIG;
+  if(!cfg||!cfg.apiKey){Sync.attach(null,"nocfg");return}
+  if(location.protocol==="file:"){Sync.attach(null,"file");return}
+  try{
+    var B="https://www.gstatic.com/firebasejs/10.14.1/";
+    var m=await Promise.all([import(B+"firebase-app.js"),import(B+"firebase-auth.js"),import(B+"firebase-firestore.js")]);
+    var A=m[0],U=m[1],F=m[2],app=A.initializeApp(cfg),auth=U.getAuth(app),db=F.getFirestore(app),enc=encodeURIComponent,CH=200000;
+    var ref=function(uid,id){return F.doc(db,"users",uid,"data",id)};
+    Sync.attach({
+      signIn:function(e,p){return U.signInWithEmailAndPassword(auth,e,p)},
+      signUp:function(e,p){return U.createUserWithEmailAndPassword(auth,e,p)},
+      signOut:function(){return U.signOut(auth)},
+      reset:function(e){return U.sendPasswordResetEmail(auth,e)},
+      onUser:function(cb){return U.onAuthStateChanged(auth,cb)},
+      listen:function(uid,cb,eb){return F.onSnapshot(F.collection(db,"users",uid,"data"),function(s){
+        var metas={},chunks={},keys={};
+        s.forEach(function(d){var x=d.data();
+          if(x.kind==="m")metas[x.k]=x;
+          else if(x.kind==="c"){var q=x.k+"\n"+x.v;(chunks[q]=chunks[q]||[])[x.i]=x.d}});
+        Object.keys(metas).forEach(function(k){var x=metas[k],ch=chunks[k+"\n"+x.v]||[],good=ch.length===x.n;
+          for(var i=0;i<x.n&&good;i++)if(typeof ch[i]!=="string")good=false;
+          keys[k]=good?{n:x.n,v:x.v,t:x.t,value:ch.join("")}:{bad:true}});
+        cb({fromCache:s.metadata.fromCache,pending:s.metadata.hasPendingWrites,keys:keys})},eb)},
+      push:function(uid,k,val,oldN){
+        var b=F.writeBatch(db),e=enc(k),t=Date.now(),v=t+"-"+Math.random().toString(36).slice(2,8),i,n=0;
+        if(val===null){b.delete(ref(uid,"m_"+e));for(i=0;i<oldN;i++)b.delete(ref(uid,"c_"+e+"_"+i))}
+        else{
+          var parts=[],p=0,end;
+          while(p<val.length){end=Math.min(p+CH,val.length);
+            if(end<val.length){var cc=val.charCodeAt(end-1);if(cc>=55296&&cc<=56319)end--}
+            parts.push(val.slice(p,end));p=end}
+          if(!parts.length)parts=[""];
+          n=parts.length;
+          b.set(ref(uid,"m_"+e),{kind:"m",k:k,n:n,v:v,t:t});
+          parts.forEach(function(s,j){b.set(ref(uid,"c_"+e+"_"+j),{kind:"c",k:k,i:j,v:v,d:s})});
+          for(i=n;i<oldN;i++)b.delete(ref(uid,"c_"+e+"_"+i))}
+        return b.commit().then(function(){return val===null?null:{n:n,v:v,t:t}})}
+    });
+  }catch(e){Sync.attach(null,"load")}
+})();
 </script>
 </body>
 </html>
