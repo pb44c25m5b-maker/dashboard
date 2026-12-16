@@ -26,7 +26,7 @@ h1{font:600 30px Georgia,serif;margin:0 0 4px}
 .card h2{font-size:17px;margin:0 0 8px}
 .empty{color:var(--muted);margin:0;font-size:15px}
 .note{background:var(--note);border-color:#EBD58E;grid-column:1/-1}
-.note textarea{width:100%;border:1px solid #EBD58E;border-radius:6px;padding:10px;font:inherit;background:#fff;resize:vertical;min-height:60px}
+.note textarea{width:100%;border:1px solid #EBD58E;border-radius:6px;padding:10px;font:inherit;background:#fff;resize:vertical;min-height:180px}
 .saved{font-size:13px;color:var(--muted);margin:6px 0 0;min-height:20px}
 .later{max-width:520px}
 .form{display:flex;flex-wrap:wrap;gap:10px;align-items:end;margin-bottom:18px}
@@ -213,6 +213,15 @@ ul.tasks li>span.meta{flex:none;margin:0}
   #wf .t,#wf button[type=submit]{grid-column:1/-1}
   #wf input,#wf select{box-sizing:border-box;width:100%!important;min-width:0;max-width:100%}
 }
+
+/* calendar: readable tasks + tap a day */
+.cd{cursor:pointer}
+.cd.sel{outline:2px solid var(--accent);outline-offset:-2px}
+@media(max-width:600px){
+  .tk{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow-wrap:anywhere;word-break:break-word;line-height:1.15}
+  .tk .tp{display:none}
+}
+.dd .ev,.dd .tk,.dd .tr{display:block;white-space:normal!important;overflow:visible!important;text-overflow:clip!important;font-size:14px!important;padding:5px 8px!important;margin-bottom:6px;border-radius:6px}
 </style>
 </head>
 <body>
@@ -283,7 +292,7 @@ function todoCard(){
   if(!open.length)return '<section class="card"><h2>To-do</h2><p class="empty">No open tasks. <a href="#Tasks">Add one</a>.</p></section>';
   return '<section class="card"><h2>To-do</h2><p class="meta">'+over+' overdue · '+dueT+' due today · '+open.length+' open</p><ul class="tasks">'+open.slice(0,5).map(function(t){return taskRow(t,0)}).join("")+'</ul></section>'}
 
-var calView="month",calAnchor=todayStr();
+var calView="month",calAnchor=todayStr(),calSel=null;
 function loadA(){return load("appts")}
 function isSpan(a){return!!(a.until&&a.until>a.date)}
 function occurs(a,day){
@@ -330,20 +339,31 @@ function calPage(){
   '<div class="cal"><div class="cg">'+["Mon","Tue","Wed","Thu","Fri","Sat","Sun"].map(function(n){return '<div class="ch">'+n+'</div>'}).join("");
   days.forEach(function(x,idx){
     var out=calView==="month"&&new Date(x+"T12:00:00").getMonth()!==mon;
-    h+='<div class="cd'+(out?" out":"")+(x===td?" now":"")+'"><b>'+parseInt(x.slice(8))+'</b>'+
+    h+='<div class="cd'+(out?" out":"")+(x===td?" now":"")+(x===(calSel||td)?" sel":"")+'" data-day="'+x+'"><b>'+parseInt(x.slice(8))+'</b>'+
     spanRows(x,idx)+apptsOn(x).filter(function(a){return!isSpan(a)}).map(function(a){return '<div class="ev" title="'+esc(apptLabel(a))+'">'+esc(apptLabel(a))+'</div>'}).join("")+
     trOn(x).map(function(e){var dn=(e.doneOn||[]).indexOf(x)>=0;return '<div class="tr'+(dn?" dn":"")+'" title="'+esc("Training: "+e.type+(e.note?" ("+e.note+")":"")+(dn?" - done":""))+'">'+(dn?"&#10003; ":"")+esc(e.type)+'</div>'}).join("")+
-    tasksOn(x).map(function(t){return '<div class="tk'+(x<td?" od":"")+'" title="'+esc(t.title)+'">Task: '+esc(t.title)+'</div>'}).join("")+'</div>'});
-  h+='</div></div><p class="legend">Blue: appointments (long lines = multi-day events). Green: training. Yellow: tasks due that day (red if overdue). Tick tasks on the Tasks page.</p>';
+    tasksOn(x).map(function(t){return '<div class="tk'+(x<td?" od":"")+'" title="'+esc(t.title)+'"><span class="tp">Task: </span>'+esc(t.title)+'</div>'}).join("")+'</div>'});
+  h+='</div></div><p class="legend">Blue: appointments (long lines = multi-day events). Green: training. Yellow: tasks due that day (red if overdue). Tick tasks on the Tasks page. Tap a day to read everything on it in full below.</p>';
+  h+='<section class="card" id="dayd" style="margin-top:12px">'+dayPanel(calSel||td)+'</section>';
   var all=loadA().sort(function(a,b){return a.date.localeCompare(b.date)});
   h+='<h3>All appointments</h3><section class="card">'+(all.length?'<ul class="tasks">'+all.map(function(a){
     return '<li><div class="tt">'+esc(a.title)+'<div class="meta">'+niceDate(a.date)+(isSpan(a)?" to "+niceDate(a.until):"")+(a.start?", "+a.start+(a.end?" to "+a.end:""):"")+(a.rep==="week"?" · repeats weekly":a.rep==="month"?" · repeats monthly":"")+'</div></div><button class="x" data-adel="'+a.id+'">Delete</button></li>'}).join("")+'</ul>':'<p class="empty">No appointments yet. Add your first one above.</p>')+'</section>';
   return h}
+function dayPanel(sd){
+  var td=todayStr(),ap=apptsOn(sd),tr=trOn(sd),tk=tasksOn(sd),out='<h2>'+niceDate(sd)+(sd===td?' (today)':'')+'</h2><div class="dd">';
+  ap.forEach(function(a){out+='<div class="ev">'+esc(apptLabel(a))+(isSpan(a)?' ('+niceDate(a.date)+' to '+niceDate(a.until)+')':'')+'</div>'});
+  tr.forEach(function(e){var dn=(e.doneOn||[]).indexOf(sd)>=0;out+='<div class="tr'+(dn?' dn':'')+'">'+(dn?'&#10003; ':'')+'Training: '+esc(e.type)+(e.note?' ('+esc(e.note)+')':'')+'</div>'});
+  tk.forEach(function(t){out+='<div class="tk'+(sd<td?' od':'')+'">Task: '+esc(t.title)+'</div>'});
+  if(!ap.length&&!tr.length&&!tk.length)out+='<p class="empty">Nothing on this day.</p>';
+  return out+'</div>'}
 function bindCal(){
   var f=document.getElementById("af");if(!f)return;
   f.onsubmit=function(e){e.preventDefault();var a=loadA();
     a.push({id:Date.now(),title:document.getElementById("at").value.trim(),date:document.getElementById("ad").value,start:document.getElementById("as").value,end:document.getElementById("ae").value,rep:document.getElementById("ar").value});var na=a[a.length-1],un=document.getElementById("au").value;if(un&&un>na.date){na.until=un;na.rep="none"}
     if(save("appts",a))render()};
+  document.querySelectorAll(".cd[data-day]").forEach(function(c){c.onclick=function(){calSel=c.dataset.day;
+    document.querySelectorAll(".cd.sel").forEach(function(o){o.classList.remove("sel")});c.classList.add("sel");
+    var pn=document.getElementById("dayd");if(pn)pn.innerHTML=dayPanel(calSel)}});
   document.querySelectorAll("button[data-v]").forEach(function(b){b.onclick=function(){calView=b.dataset.v;render()}});
   document.querySelectorAll("button[data-n]").forEach(function(b){b.onclick=function(){var n=+b.dataset.n;
     if(n===0)calAnchor=todayStr();else if(calView==="week")calAnchor=addDays(calAnchor,7*n);else{var d=new Date(calAnchor+"T12:00:00");d.setDate(1);d.setMonth(d.getMonth()+n);calAnchor=iso(d)}render()}});
