@@ -330,7 +330,7 @@ var Sync=(function(){
     else{S.uid=null;S.email="";S.say("")}
     S.card()};
   S.err=function(e){var c=(e&&e.code)||"";
-    var t={"auth/invalid-credential":"Wrong email or password.","auth/wrong-password":"Wrong email or password.","auth/user-not-found":"No account with that email. Tap Create account.","auth/email-already-in-use":"That email already has an account. Tap Sign in.","auth/weak-password":"The password needs at least 6 characters.","auth/invalid-email":"That email address looks wrong.","auth/missing-password":"Enter your password.","auth/network-request-failed":"No internet connection.","auth/too-many-requests":"Too many tries. Wait a minute and try again.","auth/operation-not-allowed":"Email sign-in is not switched on in Firebase (setup step 4).","auth/unauthorized-domain":"This web address is not allowed in Firebase yet (add it under Authentication, Settings, Authorized domains).","permission-denied":"The cloud refused access. Check the Firestore rules (setup step 3)."};
+    var t={"auth/invalid-credential":"Wrong email or password.","auth/wrong-password":"Wrong email or password.","auth/user-not-found":"No account with that email. Tap Create account.","auth/email-already-in-use":"That email already has an account. Tap Sign in.","auth/weak-password":"The password needs at least 6 characters.","auth/invalid-email":"That email address looks wrong.","auth/missing-password":"Enter your password.","auth/network-request-failed":"No internet connection.","auth/too-many-requests":"Too many tries. Wait a minute and try again.","auth/operation-not-allowed":"Email sign-in is not switched on in Firebase (setup step 4).","auth/unauthorized-domain":"This web address is not allowed in Firebase yet (add it under Authentication, Settings, Authorized domains).","auth/popup-blocked":"The Google window was blocked. Allow pop-ups for this page and try again.","auth/popup-closed-by-user":"Sign-in was cancelled.","auth/cancelled-popup-request":"Sign-in was cancelled.","auth/web-storage-unsupported":"This browser blocks the storage that sign-in needs. Try Safari or Chrome in a normal tab.","auth/account-exists-with-different-credential":"This email already has an account with another sign-in method. Use that method.","permission-denied":"The cloud refused access. Check the Firestore rules (setup step 3)."};
     return t[c]||("Something went wrong ("+(c||"unknown")+").")};
   S.html=function(){
     if(S.why==="nocfg")return '<p class="meta">Sync is not set up yet. Follow the setup steps, then paste your Firebase settings at the top of this file.</p>';
@@ -338,7 +338,7 @@ var Sync=(function(){
     if(S.why==="load")return '<p class="meta">Could not load the sync service. Check your internet connection and reload.</p>';
     if(!S.api)return '<p class="meta">Loading sync...</p>';
     if(S.uid)return '<p class="meta">Signed in as <b>'+esc(S.email)+'</b></p><p class="meta" id="syncstat">'+esc(S.stat)+'</p><div class="bk"><button id="syncnow">Sync now</button><button class="alt" id="syncout">Sign out</button></div><p class="meta">Your data is stored in your private cloud account and also kept on this device, so the dashboard still works offline.</p>';
-    return '<p class="meta">Sign in to keep all your devices in sync. Use the same account on every device.</p><form id="syncf"><label>Email<input type="email" id="syncem" autocomplete="email" required></label><label>Password<input type="password" id="syncpw" autocomplete="current-password" minlength="6" required></label><div class="bk"><button type="submit">Sign in</button><button type="button" class="alt" id="syncup">Create account</button><button type="button" class="alt" id="syncfg">Forgot password</button></div></form><p class="meta" id="syncmsg"></p>'};
+    return '<p class="meta">Sign in to keep all your devices in sync. Use the same account on every device.</p><div class="bk"><button type="button" id="syncgg">Continue with Google</button></div><p class="meta">Or use email and password:</p><form id="syncf"><label>Email<input type="email" id="syncem" autocomplete="email" required></label><label>Password<input type="password" id="syncpw" autocomplete="current-password" minlength="6" required></label><div class="bk"><button type="submit">Sign in</button><button type="button" class="alt" id="syncup">Create account</button><button type="button" class="alt" id="syncfg">Forgot password</button></div></form><p class="meta" id="syncmsg"></p>'};
   S.card=function(){var c=document.getElementById("synccard");if(c){c.innerHTML='<h2>Sync between devices</h2>'+S.html();bindSync()}};
   S.attach=function(api,why){S.api=api;S.why=why||"";if(api)api.onUser(S.onUser);else S.card()};
   window.addEventListener("online",function(){S.flush()});
@@ -356,6 +356,8 @@ function bindSync(){
     document.getElementById("syncup").onclick=function(){go(true)};
     document.getElementById("syncfg").onclick=function(){var e=em.value.trim();if(!e){say("Type your email first.",1);return}
       Sync.api.reset(e).then(function(){say("Password reset email sent.")}).catch(function(x){say(Sync.err(x),1)})}}
+  var gg=document.getElementById("syncgg");
+  if(gg)gg.onclick=function(){say("Opening Google...");Sync.api.google().then(function(){say("")}).catch(function(x){say(Sync.err(x),1)})};
   var so=document.getElementById("syncout");if(so)so.onclick=function(){Sync.api.signOut()};
   var sn=document.getElementById("syncnow");if(sn)sn.onclick=function(){Sync.flush()}}
 var PAGES=["Today","Tasks","Calendar","Time","Training","Money","Wishlist","Portfolio","Settings"];
@@ -946,6 +948,7 @@ window.addEventListener("hashchange",render);applyRules();applyTimeRules();rende
     Sync.attach({
       signIn:function(e,p){return U.signInWithEmailAndPassword(auth,e,p)},
       signUp:function(e,p){return U.createUserWithEmailAndPassword(auth,e,p)},
+      google:function(){return U.signInWithPopup(auth,new U.GoogleAuthProvider())},
       signOut:function(){return U.signOut(auth)},
       reset:function(e){return U.sendPasswordResetEmail(auth,e)},
       onUser:function(cb){return U.onAuthStateChanged(auth,cb)},
